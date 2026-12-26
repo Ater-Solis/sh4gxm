@@ -5,10 +5,12 @@
   </picture>
 </p>
 
-# Silent Hill 4: The Room for PS Vita
+# Silent Hill 4: The Room for PS Vita (Native `sceGxm` Fork)
 
-Port of the latest GOG PC version of Silent Hill 4: The Room to the PS Vita.
+Native `sceGxm` fork of [vallfrr's sh4vita](https://github.com/vallfrr/sh4vita) — a static-recompilation port of the latest GOG PC version of Silent Hill 4: The Room to the PS Vita.
 You may use your own copy of the game.
+
+This fork replaces `vitaGL` with a **native `sceGxm` backend** (zero `vitaGL`), bundles **precompiled Sony `psp2cgc` GXM shaders** (`app0:gxmcache.bin`), adds **native ARM Core 0 math/collision/BVH/skinning kernels** and a **true async Core 1 `OVERLAPPED` `sceIoRead` worker + `-O3` 32.32 fixed-point Core 1 audio mixer**, and achieves **27.9–30.1 fps at stock PS Vita clocks (333 MHz CPU / 166 MHz GPU)** with zero PA/streaming I/O stutters.
 
 **[Download the latest release](../../releases/latest)**: the VPK for the PS Vita and the data preparer for Windows, macOS and Linux.
 
@@ -16,16 +18,37 @@ You may use your own copy of the game.
 
 - A hacked PS Vita (HENkaku/Enso), at least 4 GB free on `ux0:`
 - [Silent Hill 4 from **GOG**, version "1.0 gog v5"](https://www.gog.com/fr/game/silent_hill_4_the_room). Check: `SILENT HILL 4.exe` has SHA-256 `CF7081A6C78DBE51F6DC2E1C9BD978D8486F1D7B59D7A3B88E027C9B39F21DD0`. No other version works (no PS2 files either).
-- `ur0:data/libshacccg.suprx` from your own Vita (ShaRKF00D).
-- `sh4vita.vpk` and the `sh4prep` download for your computer from the [Releases](../../releases) page
+- `ur0:data/libshacccg.suprx` from your own Vita (ShaRKF00D) — loaded lazily only as a fallback if a shader ever misses the bundled precompiled shader pack.
+- `sh4.vpk` and the data preparer (`tools/sh4prep_gxm.py` or `sh4prep` from [Releases](../../releases))
 
-## Install
+## Install & Data Preparation
 
-Download the VPK and the preparer for your computer:
+You can prepare your PC GOG v5 game files using **either** the zero-dependency Python GXM preparer included in this repo (`tools/sh4prep_gxm.py`, works on Windows, macOS, and Linux with Python 3) **or** the standalone Rust `sh4prep` binaries from the [Releases](../../releases) page.
+
+### Option A: Python GXM Preparer (`tools/sh4prep_gxm.py`, Recommended)
+
+Requires Python 3 (stdlib only, nothing to install):
+
+1. **GUI mode** (double-click or run with no arguments):
+   ```sh
+   python tools/sh4prep_gxm.py
+   ```
+   Select your SH4 PC (GOG v5) folder (containing `SILENT HILL 4.exe`, `data/`, `demo/`, `movie/`, and `sound/`), pick an output folder and game language, and click **Prepare `ux0:data/sh4/`**.
+2. **CLI mode**:
+   ```sh
+   python tools/sh4prep_gxm.py --game "/path/to/Silent Hill 4" --out "/path/to/output" --lang English
+   ```
+   Pass `--check` to verify your installation without copying.
+
+The preparer verifies `SILENT HILL 4.exe` by SHA-256, copies all game folders (preserving existing `save/` and `camera.cfg`), generates `files.idx` (`SH4FILES1`), removes any stale legacy `vitaGL` / old writable shader caches, and writes `sh4vita.json`.
+
+### Option B: Standalone Rust `sh4prep` Binaries
+
+Download `sh4.vpk` and the `sh4prep` binary for your computer:
 
 | Download | Platform |
 |---|---|
-| `sh4vita.vpk` | PS Vita |
+| `sh4.vpk` | PS Vita |
 | `sh4prep-windows.exe` | Windows |
 | `sh4prep-macos-app.zip` | macOS, Apple Silicon (double-click app) |
 | `sh4prep-macos` | macOS, Apple Silicon (terminal) |
@@ -95,7 +118,7 @@ The preparer rejects unsupported game executables (wrong versions or PS2 files).
 
 ### Copy to the Vita
 
-1. Install `sh4vita.vpk` with VitaShell.
+1. Install `sh4.vpk` with VitaShell.
 2. Copy the generated **`sh4` folder** from your chosen output folder to **`ux0:data/`**. USB is much faster than FTP. The result must look like this:
 
    ```text
@@ -105,10 +128,13 @@ The preparer rejects unsupported game executables (wrong versions or PS2 files).
      demo/
      movie/
      sound/
+     files.idx
      sh4vita.json
    ```
 
 3. Start Silent Hill 4 from the LiveArea.
+
+All GXM shaders are precompiled with `psp2cgc` and bundled inside `app0:gxmcache.bin`, so there is no first-run shader compilation stutter.
 
 Saves go in `ux0:data/sh4/save/`. The current log is `ux0:data/sh4/sh4log.txt`; the 19 previous launches are kept as `sh4log.txt.01` through `sh4log.txt.19` (newest first).
 
@@ -161,15 +187,17 @@ The button layout is fixed (no remapping). You can review it at any time in-game
 
 ## Status
 
-The game is playable from start to finish on a real PS Vita.
+**Native `sceGxm` Fork** — Verified on real PS Vita hardware at **stock clocks (333 MHz CPU / 166 MHz GPU)**.
 
 | Area | State |
 |:--|:--|
+| Renderer | Native `sceGxm` backend (zero `vitaGL`), VSync enabled (`vsync=1`), precompiled `app0:gxmcache.bin` shader pack |
+| Native ARM acceleration | Core 0 native math/matrix/quat/BVH/collision/skinning kernels, Core 1 `-O3` 32.32 fixed-point DirectSound mixer, Core 1 async Win32 `OVERLAPPED` `sceIoRead` streaming worker |
 | Gameplay | Menus, intro, new game, all worlds, save points, sleep/wake |
-| Cutscenes and movies | Sound, music and effects work. Movies run at about 30fps |
+| Cutscenes and movies | Sound, music, PA voices (zero streaming stutter), and movies work cleanly at 30 fps |
 | Options | 5 languages, camera sensitivity |
 | Controls | Fixed layout, see [Controls](#controls) |
-| Performance | The game logic runs at 30fps, with interpolated rendering toward 60fps where the Vita can afford it |
+| Performance (333/166 MHz) | Locked **30.0 fps** in normal rooms and PA voice scenes; **27.9–30.1 fps** in heavy 5-enemy train fights (~461–475 draws) |
 
 Measured intervals and test limits: [validation report](docs/VALIDATION-2026-10-25.md). More numbers: [docs/STATUS.md](docs/STATUS.md).
 
@@ -203,8 +231,9 @@ No game file is ever in this repository. You need your own copy of the GOG v5 `S
 
 1. **Ghidra** exports the list of functions of the executable (`re/ghidra/ExportFunctions.java`).
 2. **`recomp/x86rec.py`** translates every x86 function into C, using that export.
-3. **`port/`** compiles the generated C together with a runtime that replaces Win32, Direct3D 8, DirectInput and DirectSound (D3D8 runs on vitaGL), and links it into an `eboot.bin` for the Vita, packaged as a VPK.
-4. **`tools/sh4prep/`** (Rust) is the separate desktop tool that prepares the player's game files.
+3. **`port/`** compiles the generated C together with a runtime that replaces Win32, Direct3D 8, DirectInput and DirectSound (D3D8 runs directly on the native `sceGxm` backend in `port/src/d3d8/gxm/`), and links it into an `eboot.bin` for the Vita, packaged as a VPK.
+4. **`tools/precompile_gxm_shaders.py`** precompiles GXM shaders into `build/vpk-bundle/gxmcache.bin` using `psp2cgc`.
+5. **`tools/sh4prep_gxm.py`** (Python) and **`tools/sh4prep/`** (Rust) prepare the player's game files.
 
 ### Requirements
 
@@ -212,10 +241,10 @@ No game file is ever in this repository. You need your own copy of the GOG v5 `S
 |:--|:--|
 | Recompiler | Python 3 with [Capstone](https://www.capstone-engine.org/) |
 | Function export | [Ghidra](https://ghidra-sre.org/) 12 and JDK 21 |
-| Vita build | Linux or WSL (Ubuntu), [VitaSDK](https://vitasdk.org) (`VITASDK=~/vitasdk`), CMake |
-| Graphics layer | [vitaGL](https://github.com/Rinnegatamante/vitaGL), built from source (see below) |
+| Vita build | Linux, WSL, or MSYS2, [VitaSDK](https://vitasdk.org) (`VITASDK=/usr/local/vitasdk`), CMake, Ninja |
+| Graphics layer | Native `sceGxm` (built into `port/src/d3d8/gxm/`, no `vitaGL` required) |
 | Libraries | vitaShaRK, SceShaccCgExt, math-neon, SDL2 for Vita, taiHEN stubs (all from the VitaSDK ecosystem) |
-| Preparer | Rust (stable) |
+| Preparer | Python 3 (`tools/sh4prep_gxm.py`) or Rust stable (`tools/sh4prep/`) |
 
 ### 1. Put the game exe in place
 
@@ -239,28 +268,23 @@ python recomp/x86rec.py
 
 This takes about 2 minutes and writes `port/gen/`. Unchanged files are not rewritten, so later runs only recompile what changed.
 
-### 4. Build vitaGL
-
-The port needs vitaGL with depth/stencil preservation between scenes. The build script refuses to link against a vitaGL that lacks it.
-
-```sh
-git clone https://github.com/Rinnegatamante/vitaGL ~/src/vitaGL
-cd ~/src/vitaGL
-make -B NO_DEBUG=1 STORE_DEPTH_STENCIL=1 -j"$(nproc)"
-make NO_DEBUG=1 STORE_DEPTH_STENCIL=1 install
-```
-
-Use `make -B` whenever you change these flags: make does not track them. The patches in `port/patches/` apply to vitaGL commit `2bdbe895ddc6a7e410a9ea55a8f53d8173c61ad8`, in a separate checkout, and are only needed for the compiled-shader cache and the compressed-texture backend. See [docs/WORKFLOW.md](docs/WORKFLOW.md) for how to use them.
-
-### 5. Build the VPK
+### 4. Build the VPK
 
 ```sh
 bash port/build.sh -DSH4_TRACE_CALLS=OFF -DSH4_GUEST_MB=200
 ```
 
-The result is `build/sh4.vpk` (the build itself runs in `~/build/sh4vita`, because compiling on a Windows drive from WSL is slow). Always pass `-DSH4_GUEST_MB=200`: it sets the guest memory size, and the default is wrong for the Vita.
+The result is `build/sh4.vpk`. No `vitaGL` checkout is required. Always pass `-DSH4_GUEST_MB=200`: it sets the guest memory size, and the default is wrong for the Vita.
 
-### 6. Build the preparer
+### 5. Build or run the preparer
+
+To run the Python preparer directly (no build needed):
+
+```sh
+python tools/sh4prep_gxm.py
+```
+
+Or to build the Rust preparer:
 
 ```sh
 cd tools/sh4prep
@@ -282,9 +306,9 @@ On Linux, the GUI needs `libgtk-3-dev libxkbcommon-dev libwayland-dev`. Prebuilt
 | Folder | Content |
 |:--|:--|
 | `recomp/` | x86 to C recompiler and its tests |
-| `port/src/` | Runtime: Win32, D3D8, DirectX replacements, Vita layer |
-| `port/patches/` | Patches for vitaGL |
+| `port/src/` | Runtime: Win32, D3D8 frontend, native `sceGxm` backend (`d3d8/gxm/`), DirectX replacements, Vita layer |
 | `port/livearea/` | LiveArea artwork |
+| `tools/` | `precompile_gxm_shaders.py` and `sh4prep_gxm.py` (Python GUI/CLI preparer) |
 | `tools/sh4prep/` | Desktop preparer (Rust) |
 | `re/` | Reverse-engineering notes and Ghidra scripts |
 | `docs/` | Documentation |
@@ -306,10 +330,12 @@ Third-party components keep their own licenses. Their texts are in [LICENSES/](L
 
 ## Credits
 
-**Project**
-- Port, recompiler, runtime and tools: [vallfrr](https://github.com/vallfrr).
-- Testing and feedback: the testers who played the game and sent their logfiles.
-- AI tools assisted the reverse engineering and the coding (Claude and Codex). Design decisions and all validation on real hardware were done by hand.
+**Upstream Project**
+- Original Silent Hill 4 PS Vita port, recompiler, runtime, and `sh4prep` tools: **[vallfrr's sh4vita](https://github.com/vallfrr/sh4vita)** by [vallfrr](https://github.com/vallfrr).
+
+**This Fork**
+- Native `sceGxm` renderer backend, `psp2cgc` offline shader precompilation (`gxmcache.bin`), Waves 1–4 native ARM math/collision/BVH/skinning kernels, Core 1 async `OVERLAPPED` `sceIoRead` streaming worker, Core 1 `-O3` 32.32 fixed-point DirectSound mixer, `sh4prep_gxm.py`, and 333/166 MHz tuning.
+- Real PS Vita hardware validation and profiling.
 
 **Vita ecosystem**
 - [VitaSDK](https://vitasdk.org) and vita-headers.
