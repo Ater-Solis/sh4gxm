@@ -31,7 +31,7 @@ static SceUID g_vusse_uid, g_fusse_uid;
 static uint32_t g_vusse_off, g_fusse_off;
 
 // Per-frame scratch ring (LPDDR)
-#define GXM_SCRATCH_SIZE (6u * 1024u * 1024u)
+#define GXM_SCRATCH_SIZE (4u * 1024u * 1024u)
 static uint8_t *g_scratch_base[GXM_FRAME_RING];
 static SceUID   g_scratch_uid[GXM_FRAME_RING];
 static size_t   g_scratch_pos;
@@ -319,29 +319,7 @@ void gxm_core_init(void) {
         sceDisplaySetFrameBuf(&fb, SCE_DISPLAY_SETBUF_NEXTFRAME);
     }
 
-    // Query free memory and create CDRAM & LPDDR TLSF pools (leaving 8 MB phycont + 32 MB user RAM for AvPlayer & host)
-    SceKernelFreeMemorySizeInfo fi = { .size = sizeof fi };
-    sceKernelGetFreeMemorySize(&fi);
-    size_t cdram_sz = (fi.size_cdram > 2u * 1024u * 1024u) ? ((fi.size_cdram - 2u * 1024u * 1024u) & ~(256u * 1024u - 1u)) : 0;
-    if (cdram_sz > 96u * 1024u * 1024u) cdram_sz = 96u * 1024u * 1024u;
-    size_t lpddr_reserve = 32u * 1024u * 1024u + GXM_FRAME_RING * GXM_SCRATCH_SIZE + 8u * 1024u * 1024u;
-    size_t lpddr_sz = (fi.size_user > lpddr_reserve) ? ((fi.size_user - lpddr_reserve) & ~(4096u - 1u)) : (16u * 1024u * 1024u);
-    if (lpddr_sz > 64u * 1024u * 1024u) lpddr_sz = 64u * 1024u * 1024u;
-
-    g_pool_base[GXM_POOL_CDRAM] = gpu_alloc_block("gxm_cdram_pool", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, cdram_sz,
-        SCE_GXM_MEMORY_ATTRIB_READ | SCE_GXM_MEMORY_ATTRIB_WRITE, &g_pool_uid[GXM_POOL_CDRAM]);
-    if (g_pool_base[GXM_POOL_CDRAM]) {
-        g_pool_size[GXM_POOL_CDRAM] = cdram_sz;
-        g_pool_tlsf[GXM_POOL_CDRAM] = tlsf_create_with_pool(g_pool_base[GXM_POOL_CDRAM], cdram_sz);
-    }
-    g_pool_base[GXM_POOL_LPDDR] = gpu_alloc_block("gxm_lpddr_pool", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, lpddr_sz,
-        SCE_GXM_MEMORY_ATTRIB_READ | SCE_GXM_MEMORY_ATTRIB_WRITE, &g_pool_uid[GXM_POOL_LPDDR]);
-    if (g_pool_base[GXM_POOL_LPDDR]) {
-        g_pool_size[GXM_POOL_LPDDR] = lpddr_sz;
-        g_pool_tlsf[GXM_POOL_LPDDR] = tlsf_create_with_pool(g_pool_base[GXM_POOL_LPDDR], lpddr_sz);
-    }
-
-    // Per-frame scratch rings
+    // Per-frame scratch rings (allocate before optional LPDDR overflow pool)
     for (uint32_t i = 0; i < GXM_FRAME_RING; i++) {
         g_scratch_base[i] = (uint8_t *)gpu_alloc_block("gxm_scratch", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE,
             GXM_SCRATCH_SIZE, SCE_GXM_MEMORY_ATTRIB_READ, &g_scratch_uid[i]);
@@ -358,6 +336,32 @@ void gxm_core_init(void) {
         rt_fatal("[gxm] patcher USSE allocation failed");
     g_vusse_tlsf = tlsf_create_with_pool(g_vusse_base, usse_sz);
     g_fusse_tlsf = tlsf_create_with_pool(g_fusse_base, usse_sz);
+
+    // Query remaining free memory and create CDRAM & optional LPDDR overflow TLSF pools
+    // (leave at least 12 MB user RAM free for SDL, threads, audio, and movies)
+    SceKernelFreeMemorySizeInfo fi = { .size = sizeof fi };
+    sceKernelGetFreeMemorySize(&fi);
+    size_t cdram_sz = (fi.size_cdram > 2u * 1024u * 1024u) ? ((fi.size_cdram - 2u * 1024u * 1024u) & ~(256u * 1024u - 1u)) : 0;
+    if (cdram_sz > 96u * 1024u * 1024u) cdram_sz = 96u * 1024u * 1024u;
+    size_t lpddr_reserve = 12u * 1024u * 1024u;
+    size_t lpddr_sz = (fi.size_user > lpddr_reserve + 2u * 1024u * 1024u)
+                    ? ((fi.size_user - lpddr_reserve) & ~(4096u - 1u)) : 0;
+    if (lpddr_sz > 32u * 1024u * 1024u) lpddr_sz = 32u * 1024u * 1024u;
+
+    g_pool_base[GXM_POOL_CDRAM] = gpu_alloc_block("gxm_cdram_pool", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, cdram_sz,
+        SCE_GXM_MEMORY_ATTRIB_READ | SCE_GXM_MEMORY_ATTRIB_WRITE, &g_pool_uid[GXM_POOL_CDRAM]);
+    if (g_pool_base[GXM_POOL_CDRAM]) {
+        g_pool_size[GXM_POOL_CDRAM] = cdram_sz;
+        g_pool_tlsf[GXM_POOL_CDRAM] = tlsf_create_with_pool(g_pool_base[GXM_POOL_CDRAM], cdram_sz);
+    }
+    if (lpddr_sz >= 1024u * 1024u) {
+        g_pool_base[GXM_POOL_LPDDR] = gpu_alloc_block("gxm_lpddr_pool", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, lpddr_sz,
+            SCE_GXM_MEMORY_ATTRIB_READ | SCE_GXM_MEMORY_ATTRIB_WRITE, &g_pool_uid[GXM_POOL_LPDDR]);
+        if (g_pool_base[GXM_POOL_LPDDR]) {
+            g_pool_size[GXM_POOL_LPDDR] = lpddr_sz;
+            g_pool_tlsf[GXM_POOL_LPDDR] = tlsf_create_with_pool(g_pool_base[GXM_POOL_LPDDR], lpddr_sz);
+        }
+    }
 
     SceGxmShaderPatcherParams pp;
     memset(&pp, 0, sizeof pp);

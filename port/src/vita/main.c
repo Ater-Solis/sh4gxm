@@ -173,7 +173,7 @@ static void boot_checks(void) {
         sceKernelExitProcess(0);
     }
     boot_check_index(); // metadata/stat only, before guest allocation and before the engine
-    if (!file_exists("ur0:data/libshacccg.suprx") && !file_exists("ur0:/data/external/libshacccg.suprx") && !file_exists("vs0:sys/external/libshacccg.suprx")) {
+    if (!file_exists("app0:gxmcache.bin") && !file_exists("ur0:data/libshacccg.suprx") && !file_exists("ur0:/data/external/libshacccg.suprx") && !file_exists("vs0:sys/external/libshacccg.suprx")) {
         static const char *const m[] = {"SHADER COMPILER MISSING", "", "libshacccg.suprx was not found.", "Install it on your own console (ShaRKF00D),", "then restart the game (see README)."};
         boot_error(m, 5);   // we try anyway: the message stays displayed long enough to read it
     }
@@ -275,6 +275,7 @@ static void set_test_optimizations(void) {
     static const struct { const char *name, *value; } options[] = {
         {"SH4_NATIVE_PALETTE", "1"},
         {"SH4_NATIVE_VERTICES", "1"},
+        {"SH4_NATIVE_UV_IDENTITY", "1"},
         {"SH4_NATIVE_COLLISION", "1"},
         {"SH4_NATIVE_MODEL_UV_CACHE", "2"},
         {"SH4_MODEL_UV_PREFETCH", "2"},
@@ -283,6 +284,9 @@ static void set_test_optimizations(void) {
         {"SH4_PREFETCH_REUSE", "1"},
         {"SH4_NATIVE_ADPCM", "1"},
         {"SH4_NATIVE_AUDIO_PACKETS", "1"},
+        {"SH4_PREFETCH_GUARD", "1"},
+        {"SH4_AUDIO_HEAD_CACHE", "1"},
+        {"SH4_PREFETCH_SMALL", "1"},
 #ifdef SH4_TEST_QUALITY_512
         // Combined qualification build, paired with the isolated block-swizzle
         // vitaGL fix. Keep the normal build's defaults available for comparison.
@@ -303,10 +307,10 @@ static void set_test_optimizations(void) {
 }
 
 int main(void) {
-    scePowerSetArmClockFrequency(444);
-    scePowerSetBusClockFrequency(222);
-    scePowerSetGpuClockFrequency(222);
-    scePowerSetGpuXbarClockFrequency(166);
+    scePowerSetArmClockFrequency(333);
+    scePowerSetBusClockFrequency(166);
+    scePowerSetGpuClockFrequency(166);
+    scePowerSetGpuXbarClockFrequency(111);
     sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_0);   // cores 1-2: movie, audio
     log_free("startup");
     boot_checks();

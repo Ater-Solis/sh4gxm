@@ -202,8 +202,17 @@ void gxm_tex_upload_level(Texture *t, int level, const uint8_t *src_override) {
     if (level > 0) return; // single-level upload (level 0) for fast, crisp Vita rendering
 
     Surface *s = t->lv[0];
+    if (!src_override && (!s || !s->mem)) {
+        for (uint32_t lv = 1; lv < t->levels; lv++) {
+            if (t->lv[lv] && t->lv[lv]->mem) { s = t->lv[lv]; break; }
+        }
+    }
     const uint8_t *src = src_override ? src_override : (s && s->mem ? (const uint8_t *)(g_mem + s->mem) : NULL);
-    if (!src) return;
+    if (!src) {
+        static unsigned n_nosrc;
+        if (n_nosrc++ < 15) rt_log("[gxm-tex-warn] no src mem: id=%u %ux%u lv=%u fmt=%x\n", (unsigned)t->gl, t->w, t->h, t->levels, t->fmt);
+        return;
+    }
 
     if (!t->gl) t->gl = gxm_tex_alloc_slot();
     GxmTexObj *o = gxm_tex_get(t->gl);
@@ -225,10 +234,11 @@ void gxm_tex_upload_level(Texture *t, int level, const uint8_t *src_override) {
             o->data = gxm_alloc_prefer_cdram(sz, 16, &o->pool);
             if (!o->data) rt_fatal("[gxm] DXT tex alloc failed (%ux%u)", w, h);
             o->size = sz; o->w = w; o->h = h; o->levels = 1; o->is_strided = 0;
-            int tr = sceGxmTextureInitSwizzled(&o->tex, o->data, gfmt, w, h, 1);
+            int tr = sceGxmTextureInitSwizzled(&o->tex, o->data, gfmt, w, h, 0);
             if (tr < 0) rt_log("[gxm-tex] InitSwizzled(%ux%u fmt=%x) failed %08x\n", w, h, (unsigned)gfmt, (unsigned)tr);
             sceGxmTextureSetMinFilter(&o->tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
             sceGxmTextureSetMagFilter(&o->tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
+            sceGxmTextureSetMipFilter(&o->tex, SCE_GXM_TEXTURE_MIP_FILTER_DISABLED);
         }
         swizzle_blocks((uint8_t *)o->data, src, bw, bh, bsz);
         return;

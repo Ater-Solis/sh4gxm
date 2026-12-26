@@ -546,6 +546,11 @@ GxmProg *gxm_get_d3d_ps(const PShader *p, int alpha_test, int alpha_func, int fo
         "#define vec4 float4\n"
         "#define mix lerp\n"
         "#define fract frac\n"
+        "#define texture2D tex2D\n"
+        "#define s0 uS0\n"
+        "#define s1 uS1\n"
+        "#define s2 uS2\n"
+        "#define s3 uS3\n"
         "float4 greaterThanEqual(float4 a, float4 b) { return float4(a.x>=b.x, a.y>=b.y, a.z>=b.z, a.w>=b.w); }\n"
         "bool3 lessThan(float3 a, float3 b) { return bool3(a.x<b.x, a.y<b.y, a.z<b.z); }\n");
     for (int s = 0; s < 4; s++) {
@@ -680,6 +685,7 @@ GxmProg *gxm_get_ffp_fs(const Device *d, uint32_t tex_mask, uint32_t cube_mask) 
         sig[sn++] = cop;
         sig[sn++] = d->tss[s][2]; sig[sn++] = d->tss[s][3];
         sig[sn++] = d->tss[s][4]; sig[sn++] = d->tss[s][5]; sig[sn++] = d->tss[s][6];
+        sig[sn++] = d->tss[s][26]; sig[sn++] = d->tss[s][27];
         sig[sn++] = (d->tss[s][11] & 3u) | ((d->tss[s][28] & 7u) << 4);
     }
     key ^= gxm_fnv1a(sig, (size_t)sn * sizeof(uint32_t), 0xcbf29ce484222325ull);
@@ -733,6 +739,13 @@ GxmProg *gxm_get_ffp_fs(const Device *d, uint32_t tex_mask, uint32_t cube_mask) 
         case 14: cg_sp(&b, "lerp("); emit_tss_arg(&b, ca2, s, 0); cg_sp(&b, ", "); emit_tss_arg(&b, ca1, s, 0); cg_sp(&b, ", uTF.w)"); break;
         case 15: emit_tss_arg(&b, ca1, s, 0); cg_sp(&b, " + "); emit_tss_arg(&b, ca2, s, 0); cg_sp(&b, " * (1.0 - t%d.w)", s); break;
         case 16: cg_sp(&b, "lerp("); emit_tss_arg(&b, ca2, s, 0); cg_sp(&b, ", "); emit_tss_arg(&b, ca1, s, 0); cg_sp(&b, ", cur.w)"); break;
+        case 18: emit_tss_arg(&b, ca1, s, 0); cg_sp(&b, " + "); emit_tss_arg(&b, ca1, s, 1); cg_sp(&b, " * "); emit_tss_arg(&b, ca2, s, 0); break;
+        case 19: emit_tss_arg(&b, ca1, s, 0); cg_sp(&b, " * "); emit_tss_arg(&b, ca2, s, 0); cg_sp(&b, " + "); emit_tss_arg(&b, ca1, s, 1); break;
+        case 20: cg_sp(&b, "(1.0 - "); emit_tss_arg(&b, ca1, s, 1); cg_sp(&b, ") * "); emit_tss_arg(&b, ca2, s, 0); cg_sp(&b, " + "); emit_tss_arg(&b, ca1, s, 0); break;
+        case 21: cg_sp(&b, "(1.0 - "); emit_tss_arg(&b, ca1, s, 0); cg_sp(&b, ") * "); emit_tss_arg(&b, ca2, s, 0); cg_sp(&b, " + "); emit_tss_arg(&b, ca1, s, 1); break;
+        case 24: cg_sp(&b, "float3(dot(("); emit_tss_arg(&b, ca1, s, 0); cg_sp(&b, " - 0.5) * 2.0, ("); emit_tss_arg(&b, ca2, s, 0); cg_sp(&b, " - 0.5) * 2.0))"); break;
+        case 25: emit_tss_arg(&b, d->tss[s][26], s, 0); cg_sp(&b, " + "); emit_tss_arg(&b, ca1, s, 0); cg_sp(&b, " * "); emit_tss_arg(&b, ca2, s, 0); break;
+        case 26: cg_sp(&b, "lerp("); emit_tss_arg(&b, ca2, s, 0); cg_sp(&b, ", "); emit_tss_arg(&b, ca1, s, 0); cg_sp(&b, ", "); emit_tss_arg(&b, d->tss[s][26], s, 0); cg_sp(&b, ")"); break;
         default: emit_tss_arg(&b, ca1, s, 0); break;
         }
         cg_sp(&b, ");\n  float a%d = saturate(", s);
@@ -754,6 +767,15 @@ GxmProg *gxm_get_ffp_fs(const Device *d, uint32_t tex_mask, uint32_t cube_mask) 
     cg_sp(&b, "  return col;\n}\n");
 
     GxmProg *gp = gxm_shader_compile_cg(b.s, SHARK_FRAGMENT_SHADER, key);
+    if (nstages >= 2 || (nstages >= 1 && d->tss[0][1] >= 17)) {
+        static unsigned n_2st;
+        if (n_2st++ < 12) {
+            rt_log("[ffp-fs] #%u n=%d tm=%x spec=%d s0=(%u,%u,%u|%u,%u,%u) s1=(%u,%u,%u|%u,%u,%u)\n",
+                   n_2st, nstages, tex_mask, spec_on,
+                   d->tss[0][1], d->tss[0][2], d->tss[0][3], d->tss[0][4], d->tss[0][5], d->tss[0][6],
+                   d->tss[1][1], d->tss[1][2], d->tss[1][3], d->tss[1][4], d->tss[1][5], d->tss[1][6]);
+        }
+    }
     free(b.s);
     return gp;
 }

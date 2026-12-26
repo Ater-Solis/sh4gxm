@@ -33,7 +33,7 @@ if(SH4_ALLOC_PROF)
   target_compile_definitions(sh4 PRIVATE SH4_ALLOC_PROF=1)
   target_link_options(sh4 PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free)
 endif()
-option(SH4_TEST_OPTIMIZATIONS "Enable qualified experimental optimizations in a tester VPK" OFF)
+option(SH4_TEST_OPTIMIZATIONS "Enable qualified experimental optimizations in a tester VPK" ON)
 if(SH4_TEST_OPTIMIZATIONS)
   target_compile_definitions(sh4 PRIVATE SH4_TEST_OPTIMIZATIONS=1)
 endif()
@@ -61,8 +61,13 @@ if(SH4_GEN_FLAGS)
   separate_arguments(SH4_GEN_FLAGS_LIST UNIX_COMMAND "${SH4_GEN_FLAGS}")
   set_property(SOURCE ${GEN_SRC} APPEND PROPERTY COMPILE_OPTIONS ${SH4_GEN_FLAGS_LIST})
 endif()
-# Movie (pl_mpeg + NEON conversion): hot decoding loop, -O3.
-set_source_files_properties(src/dx/movie.c PROPERTIES COMPILE_OPTIONS "-O3")
+# Movie, DirectSound mixer, and hot native ARM kernels: -O3.
+set_source_files_properties(
+  src/dx/movie.c src/dx/dsound.c
+  src/d3d8/device.c src/d3d8/prep.c
+  src/rt/collision.c src/rt/collision_segment.c src/rt/collision_native.c
+  src/rt/model.c src/rt/model_uv.c src/rt/raytri.c src/rt/audio_adpcm.c
+  PROPERTIES COMPILE_OPTIONS "-O3")
 
 target_link_libraries(sh4
   vitashark SceShaccCgExt mathneon taihen_stub

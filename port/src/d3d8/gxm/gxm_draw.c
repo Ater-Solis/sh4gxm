@@ -709,13 +709,21 @@ void gfx_draw(Device *d, uint32_t prim, uint32_t first_vertex, uint32_t nverts, 
     GxmProg *fp = ps_obj
         ? gxm_get_d3d_ps(ps_obj, d->rs[15] != 0, (int)(d->rs[25] ? d->rs[25] : 8), d->rs[28] != 0, cube_mask)
         : gxm_get_ffp_fs(d, tex_mask, cube_mask);
-    if (!vp || !fp) return;
+    if (!vp || !fp) {
+        static unsigned n_nosh;
+        if (n_nosh++ < 15) rt_log("[gxm-drop] no shader vp=%p fp=%p vs=%x ps=%x\n", (void *)vp, (void *)fp, d->vs, d->ps);
+        return;
+    }
 
     // Build vertex layout & stream bindings
     GxmVertexLayout layout;
     uint8_t stream_map[8] = {0};
     if (vs_obj && !vs_obj->is_fixed) {
-        if (!build_vs_layout(vp, vs_obj, d, up_data ? up_stride : 0u, &layout, stream_map)) return;
+        if (!build_vs_layout(vp, vs_obj, d, up_data ? up_stride : 0u, &layout, stream_map)) {
+            static unsigned n_nolay;
+            if (n_nolay++ < 15) rt_log("[gxm-drop] build_vs_layout failed vs=%x\n", d->vs);
+            return;
+        }
     } else {
         uint32_t stride = up_data ? up_stride : (d->stream[0].stride ? d->stream[0].stride : fvf_stride_of(fvf));
         if (!stride) return;
@@ -828,6 +836,10 @@ void gfx_draw(Device *d, uint32_t prim, uint32_t first_vertex, uint32_t nverts, 
                 sceGxmTextureSetMagFilter(&to->tex, d->tss[s][16] == 1 ? SCE_GXM_TEXTURE_FILTER_POINT : SCE_GXM_TEXTURE_FILTER_LINEAR);
                 sceGxmTextureSetMinFilter(&to->tex, d->tss[s][17] == 1 ? SCE_GXM_TEXTURE_FILTER_POINT : SCE_GXM_TEXTURE_FILTER_LINEAR);
                 gt = &to->tex;
+            } else {
+                static unsigned n_notex;
+                if (n_notex++ < 15) rt_log("[gxm-tex-miss] s=%d tid=%u %ux%u fmt=%x lv=%u usage=%u\n",
+                    s, (unsigned)tid, d->tex[s]->w, d->tex[s]->h, d->tex[s]->fmt, d->tex[s]->levels, d->tex[s]->usage);
             }
         }
         bound_tex[s] = gt;
@@ -1073,7 +1085,7 @@ void gfx_present(Device *d) {
     static uint32_t last_ms;
     uint32_t now = SDL_GetTicks();
     if (!last_ms) last_ms = now;
-    if (getenv("SH4_STATS") && now - last_ms >= 2000u) {
+    if (now - last_ms >= 3000u) {
         double sec = (double)(now - last_ms) / 1000.0;
         unsigned f = g_stat_frames ? g_stat_frames : 1u;
         double frame_ms = (sec * 1000.0) / f;

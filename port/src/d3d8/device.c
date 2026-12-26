@@ -235,7 +235,12 @@ M(LightEnable) { STDRET(3, HR_OK); }
 M(GetLightEnable) { HOSTFN; W32(ARG(3), 0); STDRET(3, HR_OK); }
 M(SetClipPlane) { STDRET(3, HR_OK); }
 M(GetClipPlane) { STDRET(3, HR_OK); }
-M(SetRenderState) { HOSTFN; DEV; if (ARG(2) < 256) { uint32_t v = ARG(3); prep_set(&d->rs[ARG(2)], &v, 4); } STDRET(3, HR_OK); }
+M(SetRenderState) {
+    HOSTFN; DEV;
+    uint32_t k = ARG(2), v = ARG(3);
+    if (k < 256 && d->rs[k] != v) prep_set(&d->rs[k], &v, 4);
+    STDRET(3, HR_OK);
+}
 M(GetRenderState) { HOSTFN; DEV; W32(ARG(3), ARG(2) < 256 ? d->rs[ARG(2)] : 0); STDRET(3, HR_OK); }
 
 // State blocks: full capture of the "simple" state (states, transforms, shaders).
@@ -310,7 +315,8 @@ M(GetTextureStageState) {
 }
 M(SetTextureStageState) {
     HOSTFN; DEV;
-    if (ARG(2) < MAX_STAGES && ARG(3) < 32) { uint32_t v = ARG(4); prep_set(&d->tss[ARG(2)][ARG(3)], &v, 4); }
+    uint32_t s = ARG(2), k = ARG(3), v = ARG(4);
+    if (s < MAX_STAGES && k < 32 && d->tss[s][k] != v) prep_set(&d->tss[s][k], &v, 4);
     STDRET(4, HR_OK);
 }
 M(ValidateDevice) { HOSTFN; W32(ARG(2), 1); STDRET(2, HR_OK); }
@@ -364,7 +370,7 @@ M(CreateVertexShader) {
     W32(ARG(4), h);
     STDRET(5, h ? HR_OK : D3DERR_INVALIDCALL);
 }
-M(SetVertexShader) { HOSTFN; DEV; PSET(vs, ARG(2)); STDRET(2, HR_OK); }
+M(SetVertexShader) { HOSTFN; DEV; uint32_t v = ARG(2); if (d->vs != v) PSET(vs, v); STDRET(2, HR_OK); }
 M(GetVertexShader) { HOSTFN; DEV; W32(ARG(2), d->vs); STDRET(2, HR_OK); }
 M(DeleteVertexShader) { HOSTFN; prep_vsdel(ARG(2)); STDRET(2, HR_OK); }
 M(SetVertexShaderConstant) {
@@ -389,10 +395,16 @@ int d3d_model_palette(CPU *c) {
     uint8_t *const mb = g_mem;
     uint32_t guest = R32(0x6e7d94u);
     Device *d = g_dev;
-    if (!d || d->com.guest != guest ||
-        rt_lookup(R32(R32(guest) + 0x13cu)) != dev_SetVertexShaderConstant) return 0;
+    if (!d || d->com.guest != guest) return 0;
+    static uint32_t s_svsc_va;
+    uint32_t va = R32(R32(guest) + 0x13cu);
+    if (va != s_svsc_va) {
+        if (rt_lookup(va) != dev_SetVertexShaderConstant) return 0;
+        s_svsc_va = va;
+    }
 
-    uint32_t table = R32(c->esp + 0x10u), last = 0xffffffffu;
+    uint32_t table = R32(c->esp + 0x10u);
+    uint32_t first = 20u, last = 0xffffffffu;
     float palette[60][4];
     memcpy(palette, d->vsc[34], sizeof palette);
     for (uint32_t i = 0; i < 20; ++i) {
@@ -408,9 +420,14 @@ int d3d_model_palette(CPU *c) {
         W32(c->esp - 20u, 0x428e8au);
         c->eax = HR_OK;
         c->ecx = guest;
+        if (i < first) first = i;
         last = i;
     }
-    if (last != 0xffffffffu) prep_set(d->vsc[34], palette, sizeof palette);
+    if (last != 0xffffffffu) {
+        uint32_t r0 = 3u * first;
+        uint32_t nr = 3u * (last - first + 1u);
+        prep_set(d->vsc[34u + r0], palette[r0], 16u * nr);
+    }
     c->edx = table + 80u;
     c->edi = 94;
     W32(c->esp + 0x10u, c->edx);
@@ -478,7 +495,7 @@ M(CreatePixelShader) {
     W32(ARG(3), h);
     STDRET(3, h ? HR_OK : D3DERR_INVALIDCALL);
 }
-M(SetPixelShader) { HOSTFN; DEV; PSET(ps, ARG(2)); STDRET(2, HR_OK); }
+M(SetPixelShader) { HOSTFN; DEV; uint32_t v = ARG(2); if (d->ps != v) PSET(ps, v); STDRET(2, HR_OK); }
 M(GetPixelShader) { HOSTFN; DEV; W32(ARG(2), d->ps); STDRET(2, HR_OK); }
 M(DeletePixelShader) { HOSTFN; prep_psdel(ARG(2)); STDRET(2, HR_OK); }
 M(SetPixelShaderConstant) {
