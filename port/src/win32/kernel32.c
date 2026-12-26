@@ -9,6 +9,8 @@
 #include <errno.h>
 #ifdef __vita__
 #include <psp2/io/fcntl.h>
+#include <psp2/kernel/threadmgr.h>
+#include <psp2/kernel/cpu.h>
 #endif
 #ifdef _WIN32
 #include <direct.h>
@@ -485,6 +487,134 @@ typedef struct {
 static uint32_t s_pf_mem;
 static uint32_t file_error(int error, uint32_t fallback);
 static uint32_t file_status(uint32_t error);
+
+// Persistent background worker for asynchronous Win32 OVERLAPPED ReadFile calls
+// (e.g. bgm.sh4 / se.sh4 voice & music streams like Cynthia's PA announcement).
+static SDL_mutex *g_ov_mx;
+static SDL_cond  *g_ov_cv;
+static SDL_Thread *g_ov_th;
+static volatile int g_ov_busy;
+static int g_ov_pf_pending;
+static File *g_ov_file;
+static char g_ov_path[600];
+static long g_ov_pos;
+static uint32_t g_ov_buf, g_ov_n, g_ov_addr, g_ov_hev;
+
+static int ov_worker(void *arg) {
+    (void)arg;
+    rt_cpu_profile_thread("async_io");
+#ifdef __vita__
+    sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_1);
+#endif
+    for (;;) {
+        SDL_LockMutex(g_ov_mx);
+        while (!g_ov_busy) SDL_CondWait(g_ov_cv, g_ov_mx);
+        char path[600];
+        memcpy(path, g_ov_path, sizeof path);
+        long pos = g_ov_pos;
+        uint32_t buf = g_ov_buf, n = g_ov_n, ov = g_ov_addr, hev = g_ov_hev;
+        SDL_UnlockMutex(g_ov_mx);
+
+        uint32_t got = 0;
+        int io_error = 0;
+        uint8_t *dst = g_mem + buf;
+#ifdef __vita__
+        SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
+        if (fd < 0) {
+            io_error = EIO;
+        } else {
+            if (sceIoLseek(fd, (SceOff)pos, SCE_SEEK_SET) != (SceOff)pos) {
+                io_error = EIO;
+            } else {
+                while (got < n) {
+                    uint32_t chunk = n - got < 131072u ? n - got : 131072u;
+                    SceSSize r = sceIoRead(fd, dst + got, chunk);
+                    if (r < 0) { io_error = EIO; break; }
+                    if (r == 0) break;
+                    got += (uint32_t)r;
+                }
+            }
+            sceIoClose(fd);
+        }
+#else
+        int fd = open(path, O_RDONLY | O_BINARY);
+        if (fd < 0) {
+            io_error = errno ? errno : EIO;
+        } else {
+            if (lseek(fd, pos, SEEK_SET) != pos) {
+                io_error = errno ? errno : EIO;
+            } else {
+                while (got < n) {
+                    uint32_t chunk = n - got < 131072u ? n - got : 131072u;
+                    int r = read(fd, dst + got, chunk);
+                    if (r < 0) { io_error = errno ? errno : EIO; break; }
+                    if (r == 0) break;
+                    got += (uint32_t)r;
+                }
+            }
+            close(fd);
+        }
+#endif
+        if (got < n) SDL_memset(dst + got, 0, n - got);
+        uint32_t st = io_error ? file_status(file_error(io_error, 1117)) : 0u;
+        uint8_t *const mb = g_mem;
+        W32(ov + 4u, got);
+        __atomic_thread_fence(__ATOMIC_RELEASE);
+        W32(ov, st);
+        if (hev) ev_set(hev, 1);
+
+        SDL_LockMutex(g_ov_mx);
+        g_ov_pf_pending = (!io_error && got == n);
+        g_ov_busy = 0;
+        SDL_CondBroadcast(g_ov_cv);
+        SDL_UnlockMutex(g_ov_mx);
+    }
+    return 0;
+}
+
+static void ov_wait_all(void) {
+    if (!g_ov_mx) return;
+    SDL_LockMutex(g_ov_mx);
+    while (g_ov_busy) SDL_CondWait(g_ov_cv, g_ov_mx);
+    SDL_UnlockMutex(g_ov_mx);
+}
+
+static void ov_wait_file(File *f) {
+    if (!g_ov_mx || !f) return;
+    SDL_LockMutex(g_ov_mx);
+    while (g_ov_busy && g_ov_file == f) SDL_CondWait(g_ov_cv, g_ov_mx);
+    if (g_ov_file == f) { g_ov_file = NULL; g_ov_pf_pending = 0; }
+    SDL_UnlockMutex(g_ov_mx);
+}
+
+static int ov_submit(File *f, long pos, uint32_t buf, uint32_t n, uint32_t ov) {
+    if (!g_ov_mx) {
+        g_ov_mx = SDL_CreateMutex();
+        g_ov_cv = SDL_CreateCond();
+        g_ov_th = SDL_CreateThread(ov_worker, "sh4_ov_io", NULL);
+        if (g_ov_th) SDL_DetachThread(g_ov_th);
+    }
+    if (!g_ov_mx || !g_ov_cv || !g_ov_th) return 0;
+    SDL_LockMutex(g_ov_mx);
+    while (g_ov_busy) SDL_CondWait(g_ov_cv, g_ov_mx);
+    uint8_t *const mb = g_mem;
+    uint32_t hev = R32(ov + 16u);
+    if (hev) ev_set(hev, 0);
+    W32(ov, 0x103u); // STATUS_PENDING
+    W32(ov + 4u, 0u);
+    g_ov_file = f;
+    memcpy(g_ov_path, f->path, sizeof g_ov_path);
+    g_ov_pos = pos;
+    g_ov_buf = buf;
+    g_ov_n = n;
+    g_ov_addr = ov;
+    g_ov_hev = hev;
+    g_ov_pf_pending = 0;
+    g_ov_busy = 1;
+    SDL_CondSignal(g_ov_cv);
+    SDL_UnlockMutex(g_ov_mx);
+    return 1;
+}
 K(CreateFileA) {
     HOSTFN;
     char hp[600];
@@ -750,6 +880,9 @@ K(ReadFile) {
             got = n; pfhit = 1;
             errno = 0;
             if (fseek(f->f, pos0 + (long)n, SEEK_SET)) io_error = errno ? errno : EIO;
+        } else if (ov && f->ro && n >= 65536u && ov_submit(f, pos0, buf, n, ov)) {
+            w32_set_last_error(c, 997); // ERROR_IO_PENDING
+            STDRET(5, 0);
         } else if (n >= 16384) got = read_direct(f->f, mb + buf, n, &io_error);
         else {
             errno = 0;
@@ -856,10 +989,30 @@ K(WriteFile) {
 }
 K(GetOverlappedResult) {
     HOSTFN;
-    if (!file_of(ARG(1))) { w32_set_last_error(c, 6); STDRET(4, 0); }
-    if (!ARG(2)) { w32_set_last_error(c, 87); STDRET(4, 0); }
-    if (ARG(3)) W32(ARG(3), R32(ARG(2) + 4));
-    uint32_t status = R32(ARG(2));
+    File *f = file_of(ARG(1));
+    if (!f) { w32_set_last_error(c, 6); STDRET(4, 0); }
+    uint32_t ov = ARG(2);
+    if (!ov) { w32_set_last_error(c, 87); STDRET(4, 0); }
+    if (g_ov_mx && ov == g_ov_addr) {
+        SDL_LockMutex(g_ov_mx);
+        if (g_ov_busy) {
+            if (!ARG(4)) {
+                SDL_UnlockMutex(g_ov_mx);
+                w32_set_last_error(c, 996); // ERROR_IO_INCOMPLETE
+                STDRET(4, 0);
+            }
+            while (g_ov_busy) SDL_CondWait(g_ov_cv, g_ov_mx);
+        }
+        int do_pf = g_ov_pf_pending && g_ov_file == f;
+        long pf_pos = g_ov_pos;
+        uint32_t pf_n = g_ov_n;
+        if (do_pf) g_ov_pf_pending = 0;
+        SDL_UnlockMutex(g_ov_mx);
+        if (do_pf) pf_plan(f, pf_pos, pf_n);
+    }
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    if (ARG(3)) W32(ARG(3), R32(ov + 4));
+    uint32_t status = R32(ov);
     if (status) {
         uint32_t error = status == 0x103u ? 996 : // STATUS_PENDING / ERROR_IO_INCOMPLETE
             status == 0xc000007fu ? 112 : status == 0xc0000022u ? 5 :
@@ -916,6 +1069,7 @@ K(CloseHandle) {
     if (h_type(h) == H_FREE) { w32_set_last_error(c, 6); STDRET(1, 0); }
     uint32_t error = 0;
     if (f) {
+        ov_wait_file(f);
         pf_stop(f); pf_head_forget(f); pf_release(f->pfcap); free(f->pf);
         errno = 0;
         if (fclose(f->f)) error = file_error(errno, 29);

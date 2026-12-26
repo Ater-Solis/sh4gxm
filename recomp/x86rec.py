@@ -290,6 +290,22 @@ WRAPS = {
 OVERRIDES = {
     0x404a00: "nat_memcpy_mmx",   # the game's MMX/movntq memcpy (cdecl dst, src, n)
     0x5771a6: "nat_rand",          # CRT _rand: reads the TLS slot directly (avoids __getptd = 3 host calls)
+    # Wave 1 native Core 0 kernels (~14.0% Core 0 in 5-dog subway):
+    0x573bc0: "nat_ray_aabb",         # slab ray/AABB probe (5.7%)
+    0x41ed00: "nat_point_in_aabb",    # 6-float point-in-AABB test (3.6%)
+    0x401220: "nat_mat4_mul",         # 4x4 float matrix multiply (3.4%)
+    0x402060: "nat_mat4_copy",        # 4x4 float matrix copy (1.3%)
+    # Wave 2 native Core 0 kernels (~12.2% Core 0 in 5-dog subway):
+    0x419c60: "nat_scene_dirty_pos",  # scene-graph pos dirty propagation
+    0x419ca0: "nat_scene_dirty",      # scene-graph dirty propagation (2.8%)
+    0x419be0: "nat_vec3_lerp",        # vec3 lerp
+    0x41ac30: "nat_vec3_normalize",   # vec3 normalize (1.2%)
+    0x574300: "nat_quat_rotate_vec3", # quaternion rotate vec3 (1.8%)
+    0x421d70: "nat_quat_slerp",       # quaternion SLERP (1.5%)
+    0x41e880: "nat_seg_aabb",         # segment-AABB intersection (1.5%)
+    0x41ee50: "nat_aabb_seg_hit",     # point-in-AABB or segment-AABB hit (1.3%)
+    0x41d7b0: "nat_bvh_seg_traverse", # BVH segment-AABB recursive traversal (2.1%)
+    0x422e40: "nat_aabb_frustum_cull",# 8-corner AABB frustum cull (1.5%)
 }
 
 
@@ -305,6 +321,30 @@ def optimize_audio_packets(code):
     if(skipped) { ebx+=skipped; edi+=(skipped/26u)*(R32(esi) ? 64u : 32u); }
   }
 """, 1)
+
+
+def optimize_model_bones(code):
+    """Replace the two 64-byte bone-matrix copy loops in F_004287f0 with native memcpy loops."""
+    begin = "  // 0x428874: mov ecx, dword ptr [ebx + 0x1c]\n"
+    end = "L_004288fa:;\n"
+    assert code.count(begin) == code.count(end) == 1
+    start = code.index(begin)
+    stop = code.index(end, start)
+    native = """  {
+    uint32_t n1 = R32(ebx + 0x1cu), base1 = R32(esp + 0x38u);
+    for (uint32_t i = 0; i < n1; ++i) {
+      uint32_t idx = R16(edx + i * 2u);
+      memcpy(mb + 0xf629c0u + (i << 6), mb + base1 + (idx << 6), 64);
+    }
+    if (n1) W32(esp + 0x1cu, 0xf629c0u + (n1 << 6));
+    uint32_t n2 = R32(ebx + 0x24u), base2 = R32(esp + 0x14u), tab2 = R32(esp + 0x2cu);
+    for (uint32_t i = 0; i < n2; ++i) {
+      uint32_t idx = R16(tab2 + i * 2u);
+      memcpy(mb + 0xf629c0u + ((n1 + i) << 6), mb + base2 + (idx << 6), 64);
+    }
+  }
+"""
+    return code[:start] + native + code[stop:]
 
 
 def optimize_model_bbox(code):
@@ -1275,6 +1315,7 @@ def main():
             if a == 0x40a960:
                 code = optimize_audio_packets(code)
             if a == 0x4287f0:
+                code = optimize_model_bones(code)
                 code = optimize_model_bbox(code)
                 code = optimize_model_uv(code)
                 code = optimize_model_palette(code)

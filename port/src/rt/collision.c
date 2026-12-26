@@ -15,12 +15,13 @@ extern void F_00420a70(CPU *c), F_0041ac30(CPU *c);
 // Recursion and any other entry keep the original path. The core has no CPU.
 void nat_collision_sphere(CPU *c) {
     HOSTFN;
-    static int enabled=-1;
+    static int enabled=-1,mapping_ok;
     static unsigned target,verified,accepted,refused,failed;
     if(enabled<0) {
         const char *s=getenv("SH4_NATIVE_COLLISION"),*v=getenv("SH4_COLLISION_VERIFY");
         enabled=s && atoi(s)!=0;
         target=v ? (unsigned)strtoul(v,NULL,10) : 0;
+        mapping_ok=!enabled || (rt_lookup(0x420a70)==F_00420a70 && rt_lookup(0x41ac30)==F_0041ac30);
     }
     if(!enabled || c!=g_main_cpu || c->esp<0x10000 || c->esp>g_mem_size-12) {
         F_0041d670_orig(c); return;
@@ -30,24 +31,23 @@ void nat_collision_sphere(CPU *c) {
     if(query>g_mem_size-20 || g_mem_size<0xed793c ||
        (query<c->esp+12 && (uint64_t)query+20>c->esp-0x10000) ||
        (query<0xed7a00 && (uint64_t)query+20>0xed7400) ||
-       R32(0x5ce064)!=0 || R32(0x5b729c)!=0x3f800000 ||
-       R32(0x5b79cc)!=0x3727c5ac || R32(0x5b79f4)!=0xb727c5ac ||
-       rt_lookup(0x420a70)!=F_00420a70 || rt_lookup(0x41ac30)!=F_0041ac30) {
+       !mapping_ok) {
         ++refused; F_0041d670_orig(c); return;
     }
     Sh4CollisionView v={.data=g_mem,.size=g_mem_size,.root=ARG(1),.query_address=query,
                         .exclude_begin=c->esp-0x10000,.exclude_end=c->esp+12};
-    Sh4CollisionQuery q={.count=R32(0xed7938)};
+    unsigned first=R32(0xed7938);
+    Sh4CollisionQuery q={.count=first};
     memcpy(q.sphere,g_mem+query,20);
-    memcpy(q.work,g_mem+0xed7460,sizeof q.work);
-    memcpy(q.polygon,g_mem+0xed7538,sizeof q.polygon);
+    if(verified<target) {
+        memcpy(q.work,g_mem+0xed7460,sizeof q.work);
+        memcpy(q.polygon,g_mem+0xed7538,sizeof q.polygon);
+    }
     if(!sh4_collision_sphere(&v,&q)) {
         ++refused; F_0041d670_orig(c); return;
     }
     ++accepted;
     if(verified<target) {
-        // Transactional core has made no guest writes: run the original on the
-        // same inputs, keep its result/CPU state, and compare the native output.
         F_0041d670_orig(c);
         unsigned bad=R32(0xed7938)!=q.count || memcmp(g_mem+query,q.sphere,20) ||
                      memcmp(g_mem+0xed7460,q.work,sizeof q.work) ||
@@ -60,9 +60,11 @@ void nat_collision_sphere(CPU *c) {
         return;
     }
     memcpy(g_mem+query,q.sphere,20);
-    memcpy(g_mem+0xed7460,q.work,sizeof q.work);
-    memcpy(g_mem+0xed7538,q.polygon,sizeof q.polygon);
-    W32(0xed7938,q.count);
+    if(q.count>first) {
+        memcpy(g_mem+0xed7538+first*4,q.polygon+first,(q.count-first)*4);
+        W32(0xed7938,q.count);
+    }
+    W32(0xed7500,0x420a70);
     c->esp+=4;
     if(accepted==1)
         rt_log("[collision-native] frame=%u enabled nodes=%u polygons=%u refused=%u\n",

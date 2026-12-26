@@ -66,8 +66,15 @@ set_source_files_properties(
   src/dx/movie.c src/dx/dsound.c
   src/d3d8/device.c src/d3d8/prep.c
   src/rt/collision.c src/rt/collision_segment.c src/rt/collision_native.c
-  src/rt/model.c src/rt/model_uv.c src/rt/raytri.c src/rt/audio_adpcm.c
+  src/rt/collision_segment_bridge.c src/rt/collision_list_bridge.c
+  src/rt/model.c src/rt/model_uv.c src/rt/raytri.c src/rt/audio_adpcm.c src/rt/math_native.c
   PROPERTIES COMPILE_OPTIONS "-O3")
+# Compile the hottest generated units (F_004287f0 8.2%, F_00422e40 1.5%, F_00567040 1.7%) at -O2 instead of -Os.
+foreach(HOT_GEN gen/x86_f018.c gen/x86_f015.c gen/x86_f153.c)
+  if(EXISTS ${CMAKE_SOURCE_DIR}/${HOT_GEN})
+    set_source_files_properties(${HOT_GEN} PROPERTIES COMPILE_OPTIONS "-O2")
+  endif()
+endforeach()
 
 target_link_libraries(sh4
   vitashark SceShaccCgExt mathneon taihen_stub

@@ -406,13 +406,21 @@ int d3d_model_palette(CPU *c) {
     uint32_t table = R32(c->esp + 0x10u);
     uint32_t first = 20u, last = 0xffffffffu;
     float palette[60][4];
-    memcpy(palette, d->vsc[34], sizeof palette);
+    int copied = 0;
     for (uint32_t i = 0; i < 20; ++i) {
         uint32_t index = R32(table + 4u * i);
         c->eax = index;
         if (index == 0xffffffffu) continue;
         uint32_t src = 0xf629c0u + (index << 6);
-        memcpy(palette[3u * i], mb + src, 48);
+        if (memcmp(d->vsc[34u + 3u * i], mb + src, 48) != 0) {
+            if (!copied) {
+                memcpy(palette, d->vsc[34], sizeof palette);
+                copied = 1;
+            }
+            memcpy(palette[3u * i], mb + src, 48);
+            if (i < first) first = i;
+            last = i;
+        }
         W32(c->esp - 4u, 3);
         W32(c->esp - 8u, src);
         W32(c->esp - 12u, 34u + 3u * i);
@@ -420,8 +428,6 @@ int d3d_model_palette(CPU *c) {
         W32(c->esp - 20u, 0x428e8au);
         c->eax = HR_OK;
         c->ecx = guest;
-        if (i < first) first = i;
-        last = i;
     }
     if (last != 0xffffffffu) {
         uint32_t r0 = 3u * first;

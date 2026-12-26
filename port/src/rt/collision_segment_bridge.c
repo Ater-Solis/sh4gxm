@@ -19,8 +19,15 @@ static int mappings_match(void) {
 }
 
 static void apply(CPU *c,uint32_t query,uint32_t callback,const Sh4SegmentQuery *q) {
+    uint8_t *const mb = g_mem;
+    if(!q->count) {
+        W32(query + 12u, 0u);
+        W32(query + 28u, 0u);
+        c->eax=0;c->esp+=4;
+        return;
+    }
     CPU saved=*c;
-    memcpy(g_mem+query,q->ray,32);
+    memcpy(mb+query,q->ray,32);
     for(unsigned i=0;i<q->count;i++) {
         rt_guest_call(c,callback,1,q->polygon[i]);
         *c=saved;

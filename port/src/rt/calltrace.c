@@ -101,12 +101,14 @@ static NF int prof_thread(void *arg) {
     unsigned long long c0 = 0;
     unsigned f0 = 0;
     rt_log("[prof] thread demarre, fenetre %u..%u\n", p_begin, p_end);
+    int rolling = (p_end == 0xffffffffu);
+    unsigned win_samples = 0;
     for (;;) {
         SDL_Delay(1);
-        if (++tick % 5000 == 0) rt_log("[prof] tick %u frame %u depth %d samples %u\n", tick, g_frame, depth, total);
-        if (g_frame < p_begin) continue;
+        if (++tick % 5000 == 0 && !rolling) rt_log("[prof] tick %u frame %u depth %d samples %u\n", tick, g_frame, depth, total);
+        if (!rolling && g_frame < p_begin) continue;
         if (!c0) { c0 = n_calls; f0 = g_frame; }
-        if (g_frame >= p_end) break;
+        if (!rolling && g_frame >= p_end) break;
         int d = depth;
         void *fn = cur_host ? cur_host : d > 0 && d <= STK ? stk[d - 1] : NULL;
         if (d <= 0) n_zero++; else if (d > STK) n_over++;
@@ -115,6 +117,7 @@ static NF int prof_thread(void *arg) {
         ht[h].fn = fn;
         ht[h].n++;
         total++;
+        win_samples++;
         if (tree_on && d > 0) {
             int node = TN, lim = d < STK ? d : STK;
             if (lim > TDEPTH) lim = TDEPTH;
@@ -122,6 +125,21 @@ static NF int prof_thread(void *arg) {
                 node = tree_child(node, stk[i]);
                 if (node >= 0) tn[node].n++;
             }
+        }
+        if (rolling && win_samples >= 12000) {
+            unsigned df = g_frame > f0 ? g_frame - f0 : 1;
+            rt_log("[prof-win] frame=%u samples=%u frames=%u calls/f=%llu ref=%p\n",
+                   g_frame, win_samples, df, (n_calls - c0) / df, (void *)F_00554100);
+            for (int k = 0; k < 20; k++) {
+                int best = -1;
+                for (int i = 0; i < HT; i++) if (ht[i].fn && (best < 0 || ht[i].n > ht[best].n)) best = i;
+                if (best < 0 || !ht[best].n) break;
+                rt_log("[prof-win] %5.1f%% %5u  T %+d\n", 100.0 * ht[best].n / win_samples, ht[best].n, (int)((char *)ht[best].fn - (char *)F_00554100));
+                ht[best].n = 0;
+            }
+            memset(ht, 0, sizeof ht);
+            win_samples = 0;
+            c0 = n_calls; f0 = g_frame;
         }
     }
     const char *hd = getenv("SH4_HOTDUMP");
@@ -149,10 +167,14 @@ NF void rt_prof_start(void) {
     main_hi = (uintptr_t)__builtin_frame_address(0) + 65536;
     main_lo = main_hi - 4u * 1024 * 1024;
     const char *e = getenv("SH4_PROFILE");
-    if (!e) return;
-    char *q;
-    p_begin = (unsigned)strtoul(e, &q, 10);
-    p_end = *q == ',' ? (unsigned)strtoul(q + 1, NULL, 10) : p_begin + 300;
+    if (!e) {
+        p_begin = 0;
+        p_end = 0xffffffffu; // rolling 12s windows by default in SH4_PROFILE build
+    } else {
+        char *q;
+        p_begin = (unsigned)strtoul(e, &q, 10);
+        p_end = *q == ',' ? (unsigned)strtoul(q + 1, NULL, 10) : p_begin + 300;
+    }
     rt_log("[prof] rt_prof_start: stack %p..%p window %u..%u\n", (void *)main_lo, (void *)main_hi, p_begin, p_end);
     if (!SDL_CreateThread(prof_thread, "prof", NULL)) rt_log("[prof] SDL_CreateThread : %s\n", SDL_GetError());
 }
